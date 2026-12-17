@@ -1,0 +1,34 @@
+# Phase 115.20 — independent persistent synthetic policy
+
+## Trust boundaries and data flow
+- The private build pilot remains private and unchanged. Its fixed synthetic exporter produces precisely 111 bytes, verified by the receiving pilot against the known byte allowlist and SHA-256 e8c24dc91d1cd1ba1465de3596135120a5ce07a212972884a7c223872b8152be.
+- The streaming public handoff accepts the complete exact fixture or emits zero payload bytes. It rejects truncation, extra bytes, changed data, duplicate keys and read errors. It has no repository, filesystem or network dependency. Do not pipe any real content into this pilot. A local connector-assisted run of the previously inspected private exporter through the public handoff verified byte identity; no private source was transferred to the public repository.
+- The trusted local policy database is distinct from the D1-shaped replay store. It stores a public SPKI key, its fingerprint, state/epoch, clock high-water mark, single-use enrollment challenge, permanent synthetic nonce intents, and event metadata. No private key, raw signature, draft or release data is persisted. Keep the policy file outside any checkout, with a trusted owner and restricted access; ignore rules are a convenience, not a security boundary.
+- The trusted host API is not a request API. Only the approval method would be a candidate for a future restricted interface. No remote endpoint or deployment is introduced.
+
+## Enrollment and deliberate approval
+Initialize a new policy explicitly; opening must not create one. The trusted administrator supplies a fingerprint observed via an independent authenticated channel (simulated by a known ephemeral synthetic key in the tests). Enrollment requires a single-use domain-separated proof of possession binding target, epoch, expected fingerprint, challenge nonce and a lifetime of at most 120 seconds. Wrong key, changed or stale challenge, expired proof, different audience/target, or cancellation cannot install a key. Successful enrollment leaves the policy paused. A real independent identity check, personal key generation/storage and recovery are not implemented or assumed; real credentials or keys must never be supplied to this tool.
+
+The local tool displays only synthetic enrollment and approval information. Both require separate affirmative text confirmation. Approvals bind the exact fixed fixture, purpose, digest, nonce, validity window, target and policy epoch to the enrolled public key. An untrusted caller cannot replace the trusted key or clock. The synthetic private key exists only in process memory.
+
+## Persistent control and recovery
+The policy begins unbound. Enrollment -> paused -> explicit resume. Stop rotates the epoch and disarms. Recovery can begin only after stop, rotates the epoch and records recovering before any replay-store change. Completing recovery remains paused; explicit resume is required. Revocation is terminal (no enrollment, resume or recovery). A fresh process is never armed automatically, even if the last persisted state was active: stop and explicitly resume to rotate the epoch. A second host cannot silently re-arm an earlier host. Emergency stop/revocation remains available if the clock fails, using the last recorded time for the event.
+
+Before D1 reservation, the host commits a unique signer/nonce intent in a short SQLite transaction. A lost or ambiguous D1 response, expiry, process exit or policy change leaves that intent consumed. A replay-store rollback alone cannot erase this independent intent. After D1 responds, a second SQLite transaction checks current state, epoch, local arming, key identity and clock before recording acceptance. A concurrent stop/revocation that commits before this check denies completion. An acceptance already committed is not retroactively undone. The model never deploys. SQL guard triggers prevent accidental mutation of the terminal state or intent/event rows. Tests exercise reopen, a new process, abrupt process exit, recovery using an empty replay store, multiple handles, concurrency, clock regression and actual local D1 replay binding.
+
+Limitations: the policy file, trusted host and clock are assumed controlled; replacing both stores, malicious filesystem/DB admin, backup rollback of the independent policy file, key loss and production identity enrollment are NOT solved. The journal is not a cryptographically tamper-proof external audit log. Its synthetic intents are deliberately never pruned here; capacity, authenticated backups, independently protected policy epochs and recovery, availability and bounded retention need a separate design. No durable production revocation of any actual key or real identity has been performed. The SQLite implementation is Node-only, not a Workers module. Cloudflare D1 manages transactions via its API and does not allow explicit SQL transaction controls in a Worker binding; do not copy this local transaction code into D1. The existing D1 replay adapter remains independent and uses a single parameterized atomic statement.
+
+## Local cross-repository automation and future integration
+Run a previously reviewed fixed exporter in a trusted private execution environment and pipe only its output into node local-runtime/handoff-cli.mjs. Use pipefail and stage accepted output in a temporary location; independently compare the expected digest before using it. Never grant the public workflow read access to the private repository or send source paths, credentials, drafts or unfiltered logs/artifacts across. There is no remote transfer or automation credential in this phase.
+GitHub documents that the built-in GITHUB_TOKEN is scoped to the workflow repository. Do not broaden public workflow permissions to bypass this boundary. A future remote design would need separately approved, narrowly scoped private-side execution and a constrained public writer or an owner-mediated transfer, with explicit credential lifecycle controls; do not create a token, installation or secret in this phase. Original projects remain untouched. Existing public branch protection stays in place. The private main ruleset is unavailable on the current plan; the public ruleset does not require independent review.
+
+Official references checked 2026-12-17:
+- https://developers.cloudflare.com/d1/sql-api/sql-statements/
+- https://developers.cloudflare.com/d1/worker-api/d1-database/
+- https://docs.github.com/en/actions/concepts/security/github_token
+
+## Test commands
+- node --test tests/*.test.mjs
+- node --test local-runtime/signing.test.mjs
+- node --test local-runtime/workerd-check.mjs (locked dependencies; local runtime only)
+- node local-runtime/persistent-demo.mjs (temporary independent policy file, ephemeral test key, simulated enrollment and approval; no network or publication)

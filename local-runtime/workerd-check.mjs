@@ -5,10 +5,14 @@ import {generateKeyPairSync,sign,createHash} from 'node:crypto';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {createPilotLifecycle} from '../src/pilot-lifecycle.mjs';
+import {createPilotLifecycle,fingerprint} from '../src/pilot-lifecycle.mjs';
+import {initializePolicy,openPersistentPolicy} from './persistent-policy.mjs';
 import {createSyntheticSigningSession} from './personal-approval.mjs';
 test('local workerd D1 signature and persistent replay',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'trg-local-'));
+ const policyDir=mkdtempSync(join(tmpdir(),'trg-independent-policy-'));
+ const policyPath=join(policyDir,'policy.sqlite');
+ let durable;
  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
  const bytes=Buffer.from(JSON.stringify({mode:'synthetic',articles:[{slug:'synthetic-example',title:'Synthetic example',status:'published'}]}));
  const manifest=Buffer.from(JSON.stringify({audience:'synthetic-controller',purpose:'simulation-only',digest:createHash('sha256').update(bytes).digest('hex'),issued:100,expires:200,nonce:'a'.repeat(32)}));
@@ -32,5 +36,31 @@ test('local workerd D1 signature and persistent replay',async()=>{
  const stale=approval();host.stop();host.resume();await assert.rejects(host.approve(stale),/epoch/);
  assert.equal((await host.approve(approval())).deploy,false);
  host.revoke();await assert.rejects(host.approve(approval()),/closed/);
- }finally{if(mf)await mf.dispose();rmSync(dir,{recursive:true,force:true})}
+ // Persistent independent policy plus actual local D1 replay binding.
+ const durableSigner=createSyntheticSigningSession(),clock=()=>150;
+ initializePolicy(policyPath,clock());
+ durable=openPersistentPolicy({path:policyPath,db:lifecycleDb,clock});
+ const challenge=durable.beginEnrollment(fingerprint(durableSigner.publicKey));
+ durable.enroll(durableSigner.prepareEnrollment(challenge).confirm('ENROLL SYNTHETIC'));
+ durable.resume();
+ const signed=()=>durableSigner.prepare({epoch:durable.status().epoch,now:clock()}).confirm('APPROVE SYNTHETIC');
+ const once=signed();
+ const durableResults=await Promise.allSettled(Array.from({length:16},()=>durable.approve(once)));
+ assert.equal(durableResults.filter(r=>r.status==='fulfilled').length,1);
+ assert.equal(durableResults.find(r=>r.status==='fulfilled').value.deploy,false);
+ assert.deepEqual(durable.counts(),{intents:1,accepted:1});
+ durable.stop();durable.beginRecovery();durable.close();durable=undefined;
+ await mf.dispose();mf=new Miniflare(options);
+ const restartedDb=await mf.getD1Database('DB');
+ durable=openPersistentPolicy({path:policyPath,db:restartedDb,clock});
+ assert.equal(durable.status().mode,'recovering');
+ durable.completeRecovery(restartedDb);assert.equal(durable.status().mode,'paused');
+ await assert.rejects(durable.approve(once),/closed/);
+ durable.resume();await assert.rejects(durable.approve(once),/epoch/);
+ assert.equal((await durable.approve(signed())).deploy,false);
+ durable.revoke();durable.close();durable=undefined;
+ durable=openPersistentPolicy({path:policyPath,db:restartedDb,clock});
+ assert.equal(durable.status().mode,'revoked');assert.throws(()=>durable.resume());
+ assert.deepEqual(durable.counts(),{intents:2,accepted:2});
+ }finally{if(durable)durable.close();if(mf)await mf.dispose();rmSync(dir,{recursive:true,force:true});rmSync(policyDir,{recursive:true,force:true})}
 });
