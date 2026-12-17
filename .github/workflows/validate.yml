@@ -1,7 +1,7 @@
 name: Synthetic controller validation
 on:
   push:
-    branches: [main, pilot/synthetic-controller]
+    branches: [main, pilot/synthetic-controller, pilot/phase-115-16]
   pull_request:
     branches: [main]
 permissions:
@@ -18,4 +18,4 @@ jobs:
         with:
           node-version: '22.24.0'
           package-manager-cache: false
-      - run: node --test tests/controller.test.mjs
+      - run: node --test tests/*.test.mjs
