@@ -11,7 +11,7 @@ test('local workerd D1 signature and persistent replay',async()=>{
  const bytes=Buffer.from(JSON.stringify({mode:'synthetic',articles:[{slug:'synthetic-example',title:'Synthetic example',status:'published'}]}));
  const manifest=Buffer.from(JSON.stringify({audience:'synthetic-controller',purpose:'simulation-only',digest:createHash('sha256').update(bytes).digest('hex'),issued:100,expires:200,nonce:'a'.repeat(32)}));
  const body=JSON.stringify({bytes:bytes.toString('base64'),manifest:manifest.toString('base64'),signature:sign(null,manifest,privateKey).toString('base64')});
- const options={modules:true,scriptPath:'tests/local-worker.mjs',modulesRoot:process.cwd(),compatibilityDate:'2026-12-16',compatibilityFlags:['nodejs_compat'],d1Databases:{DB:'synthetic-local'},d1Persist:dir,bindings:{TEST_PUBLIC_KEY:publicKey.export({type:'spki',format:'pem'})}};
+ const options={d1Persist:dir,workers:[{name:'synthetic',modules:true,scriptPath:'tests/local-worker.mjs',modulesRoot:process.cwd(),compatibilityDate:'2026-12-16',compatibilityFlags:['nodejs_compat'],d1Databases:{DB:'synthetic-local'},bindings:{TEST_PUBLIC_KEY:publicKey.export({type:'spki',format:'pem'})}}]};
  let mf;
  try{mf=new Miniflare(options);const db=await mf.getD1Database('DB');await db.exec(readFileSync('sql/replay.sql','utf8').replace(/\n/g,' '));
  const send=()=>mf.dispatchFetch('http://localhost/',{method:'POST',body});
