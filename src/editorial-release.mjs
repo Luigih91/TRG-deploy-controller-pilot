@@ -1,26 +1,21 @@
 import assert from 'node:assert/strict';
 import {verify} from 'node:crypto';
-import {syntheticBytes} from './controller.mjs';
+import {compileSynthetic,PREVIEW_TARGET} from './static-build.mjs';
 import {fingerprint,hash} from './pilot-lifecycle.mjs';
 
-const PROJECTS=Object.freeze(['trg-pilot','cld-pilot']);
-export const PREVIEW_TARGET='synthetic-preview-only';
-// A deterministic synthetic receipt, not a build of either real website.
+export {PREVIEW_TARGET};
+// V2 binds the canonical manifest of every actual static payload file.
 export function syntheticBuildReceipt(project,bytes){
-  assert.ok(PROJECTS.includes(project),'Unknown synthetic project');
-  assert.ok(Buffer.isBuffer(bytes)&&bytes.equals(syntheticBytes()),'Non-allowlisted bytes');
-  const sourceDigest=hash(bytes);
-  const artifact=Buffer.from(JSON.stringify({version:1,project,target:PREVIEW_TARGET,sourceDigest,files:['synthetic-preview.html']}));
-  return Object.freeze({project,target:PREVIEW_TARGET,sourceDigest,artifactDigest:hash(artifact)});
+  return compileSynthetic(project,bytes).receipt;
 }
 export function editorialProof(project,bytes,manifest){
   const receipt=syntheticBuildReceipt(project,bytes);
   assert.ok(Buffer.isBuffer(manifest)&&manifest.length<=1024);
-  return Buffer.from(JSON.stringify({audience:'synthetic-editorial-release-v1',...receipt,manifestDigest:hash(manifest)}));
+  return Buffer.from(JSON.stringify({audience:'synthetic-editorial-release-v2',...receipt,manifestDigest:hash(manifest)}));
 }
 // Destination and trusted public key are selected by the host, never by the client.
 // Underlying policy verifies the approval, signer, epoch and unique nonce.
-export async function approveEditorial(input,{project,host,trustedPublicKey}){
+export async function approveEditorial(input,{project,host,trustedPublicKey,completionGuard}){
   assert.deepEqual(Object.keys(input).sort(),['approval','project','releaseSignature']);
   assert.equal(input.project,project,'Project mismatch');
   assert.equal(trustedPublicKey?.type,'public');assert.equal(trustedPublicKey.asymmetricKeyType,'ed25519');
@@ -34,7 +29,7 @@ export async function approveEditorial(input,{project,host,trustedPublicKey}){
   }
   const receipt=syntheticBuildReceipt(project,approval.bytes);
   assert.ok(verify(null,editorialProof(project,approval.bytes,approval.manifest),trustedPublicKey,releaseSignature),'Release proof denied');
-  const result=await host.approve(approval);
+  const result=completionGuard?await host.approve(approval,{completionGuard}):await host.approve(approval);
   assert.equal(result.deploy,false);
   return Object.freeze({...receipt,decision:result.decision,deploy:false});
 }

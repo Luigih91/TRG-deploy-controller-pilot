@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {createPilotLifecycle,fingerprint} from '../src/pilot-lifecycle.mjs';
 import {initializePolicy,openPersistentPolicy,initializeAnchoredPolicy,openAnchoredPolicy,restoreAnchoredPolicy} from './persistent-policy.mjs';
 import {createSyntheticSigningSession,createSyntheticCustodyExercise} from './personal-approval.mjs';
-import {approveEditorial} from '../src/editorial-release.mjs';
+import {materializeSyntheticBuild,approveCompiledEditorial} from './compiled-artifact.mjs';
 import {createGuardedBackup} from './policy-witness.mjs';
 test('local workerd D1 signature and persistent replay',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'trg-local-'));
@@ -74,15 +74,19 @@ test('local workerd D1 signature and persistent replay',async()=>{
  guarded.enroll(recovered.prepareEnrollment(guarded.beginEnrollment(custody.fingerprint)).confirm('ENROLL SYNTHETIC'));
  guarded.resume();
  const release=(h,project)=>recovered.prepareEditorial({project,epoch:h.status().epoch,now:clock()}).confirm('APPROVE SYNTHETIC '+project);
+ const trgDir=join(policyDir,'trg-artifact'),cldDir=join(policyDir,'cld-artifact');
+ const trgBuild=materializeSyntheticBuild('trg-pilot',bytes,trgDir),cldBuild=materializeSyntheticBuild('cld-pilot',bytes,cldDir);
  const first=release(guarded,'trg-pilot');
- await assert.rejects(approveEditorial({...first,project:'cld-pilot'},{project:'cld-pilot',host:guarded,trustedPublicKey:recovered.publicKey}),/Release proof denied/);
- assert.equal((await approveEditorial(first,{project:'trg-pilot',host:guarded,trustedPublicKey:recovered.publicKey})).deploy,false);
+ await assert.rejects(approveCompiledEditorial({...first,project:'cld-pilot'},{project:'cld-pilot',host:guarded,trustedPublicKey:recovered.publicKey,artifactDirectory:cldDir}),/Release proof denied/);
+ const firstResult=await approveCompiledEditorial(first,{project:'trg-pilot',host:guarded,trustedPublicKey:recovered.publicKey,artifactDirectory:trgDir});
+ assert.equal(firstResult.deploy,false);assert.equal(firstResult.artifactDigest,trgBuild.artifactDigest);
  guarded.stop();createGuardedBackup({path,witnessPath,backupPath});
  candidate=restoreAnchoredPolicy({backupPath,witnessPath,candidatePath,db:restartedDb,clock});
  assert.equal(candidate.status().mode,'recovering');assert.throws(()=>guarded.status(),/commitment mismatch/);
  candidate.completeRecovery(restartedDb);candidate.resume();
  const second=release(candidate,'cld-pilot');
- assert.equal((await approveEditorial(second,{project:'cld-pilot',host:candidate,trustedPublicKey:recovered.publicKey})).deploy,false);
+ const secondResult=await approveCompiledEditorial(second,{project:'cld-pilot',host:candidate,trustedPublicKey:recovered.publicKey,artifactDirectory:cldDir});
+ assert.equal(secondResult.deploy,false);assert.equal(secondResult.artifactDigest,cldBuild.artifactDigest);
  candidate.revoke();assert.deepEqual(candidate.counts(),{intents:2,accepted:2});
  }finally{if(candidate)candidate.close();if(guarded)guarded.close();if(custody)custody.close();if(durable)durable.close();if(mf)await mf.dispose();rmSync(dir,{recursive:true,force:true});rmSync(policyDir,{recursive:true,force:true})}
 });
