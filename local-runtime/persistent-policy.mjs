@@ -141,7 +141,9 @@ export function openPersistentPolicy({path,db,clock,witnessPath}){
         accepted:sql.prepare("SELECT count(*) AS n FROM policy_events WHERE action='accepted'").get().n}));
     },
     close(){armedEpoch=null;try{sql.close()}finally{if(witness)witness.close()}},
-    async approve(input){
+    async approve(input,{completionGuard}={}){
+      // Optional synchronous, trusted-host artifact verification; never part of request data.
+      assert.ok(completionGuard===undefined||typeof completionGuard==='function');
       assert.deepEqual(Object.keys(input).sort(),['bytes','epochSignature','manifest','signature']);
       const database=db;
       const attempt=run(()=>{
@@ -160,9 +162,12 @@ export function openPersistentPolicy({path,db,clock,witnessPath}){
       // Intent is durable before the asynchronous replay call; all failures consume it.
       if(!await reserve(database,attempt.v,attempt.now))throw Error('Replay binding denied');
       return run(()=>{
-        const s=state(),now=nowFor(s);
+        const s=state(),before=nowFor(s);
         assert.ok(s.mode==='active'&&s.epoch===attempt.epoch&&armedEpoch===attempt.epoch&&db===database&&s.signer===attempt.v.signer,'Policy changed during reservation');
-        assert.ok(now<attempt.v.expires,'Expired during reservation');
+        assert.ok(before<attempt.v.expires,'Expired during reservation');
+        if(completionGuard)assert.equal(completionGuard(),true,'Artifact completion guard denied');
+        const now=completionGuard?nowFor(s):before;
+        assert.ok(now>=before&&now<attempt.v.expires,'Expired or invalid clock during completion');
         tick(now);event(sql,'accepted',s.epoch,now,attempt.v.signer,attempt.v.nonce);
         return attempt.v.result;
       });

@@ -6,7 +6,9 @@ import {join} from 'node:path';
 import {initializeAnchoredPolicy,openAnchoredPolicy,restoreAnchoredPolicy} from './persistent-policy.mjs';
 import {createGuardedBackup} from './policy-witness.mjs';
 import {createSyntheticCustodyExercise} from './personal-approval.mjs';
-import {approveEditorial} from '../src/editorial-release.mjs';
+import {syntheticBytes} from '../src/controller.mjs';
+import {materializeSyntheticBuild,approveCompiledEditorial} from './compiled-artifact.mjs';
+import assert from 'node:assert/strict';
 
 const project=process.argv[2]??'trg-pilot';
 if(!['trg-pilot','cld-pilot'].includes(project))throw Error('Synthetic project only');
@@ -40,10 +42,13 @@ try{
     host.close();host=undefined;
     host=restoreAnchoredPolicy({backupPath,witnessPath,candidatePath,db,clock});
     host.completeRecovery(db);host.resume();
+    const artifactDirectory=join(directory,'build');
+    const built=materializeSyntheticBuild(project,syntheticBytes(),artifactDirectory);
     const pending=signer.prepareEditorial({project,epoch:host.status().epoch,now:clock()});
+    assert.equal(pending.review.artifactDigest,built.artifactDigest);
     console.log(JSON.stringify(pending.review,null,2));
     const input=pending.confirm(await ask('Type APPROVE SYNTHETIC '+project+' to simulate: '));
-    console.log(JSON.stringify(input?await approveEditorial(input,{project,host,trustedPublicKey:signer.publicKey}):{decision:'cancelled',deploy:false}));
+    console.log(JSON.stringify(input?await approveCompiledEditorial(input,{project,host,trustedPublicKey:signer.publicKey,artifactDirectory}):{decision:'cancelled',deploy:false}));
     host.stop();
   }
 }finally{rl.close();if(host)host.close();custody.close();replay.close();rmSync(directory,{recursive:true,force:true})}
