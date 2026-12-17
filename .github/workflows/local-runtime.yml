@@ -1,7 +1,9 @@
 name: Local runtime synthetic validation
 on:
   push:
-    branches: [pilot/phase-115-18]
+    branches: [main]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
