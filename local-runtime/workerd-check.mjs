@@ -2,17 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {generateKeyPairSync,sign,createHash} from 'node:crypto';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {readFileSync,mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createPilotLifecycle,fingerprint} from '../src/pilot-lifecycle.mjs';
-import {initializePolicy,openPersistentPolicy} from './persistent-policy.mjs';
-import {createSyntheticSigningSession} from './personal-approval.mjs';
+import {initializePolicy,openPersistentPolicy,initializeAnchoredPolicy,openAnchoredPolicy,restoreAnchoredPolicy} from './persistent-policy.mjs';
+import {createSyntheticSigningSession,createSyntheticCustodyExercise} from './personal-approval.mjs';
+import {approveEditorial} from '../src/editorial-release.mjs';
+import {createGuardedBackup} from './policy-witness.mjs';
 test('local workerd D1 signature and persistent replay',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'trg-local-'));
  const policyDir=mkdtempSync(join(tmpdir(),'trg-independent-policy-'));
  const policyPath=join(policyDir,'policy.sqlite');
- let durable;
+ let durable,guarded,candidate,custody;
  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
  const bytes=Buffer.from(JSON.stringify({mode:'synthetic',articles:[{slug:'synthetic-example',title:'Synthetic example',status:'published'}]}));
  const manifest=Buffer.from(JSON.stringify({audience:'synthetic-controller',purpose:'simulation-only',digest:createHash('sha256').update(bytes).digest('hex'),issued:100,expires:200,nonce:'a'.repeat(32)}));
@@ -62,5 +64,25 @@ test('local workerd D1 signature and persistent replay',async()=>{
  durable=openPersistentPolicy({path:policyPath,db:restartedDb,clock});
  assert.equal(durable.status().mode,'revoked');assert.throws(()=>durable.resume());
  assert.deepEqual(durable.counts(),{intents:2,accepted:2});
- }finally{if(durable)durable.close();if(mf)await mf.dispose();rmSync(dir,{recursive:true,force:true});rmSync(policyDir,{recursive:true,force:true})}
+ // Separate witness, guarded backup and recovered synthetic signing key,
+ // using the actual local D1 replay binding. No remote integration.
+ const pd=join(policyDir,'guarded'),wd=join(policyDir,'witness');mkdirSync(pd);mkdirSync(wd);
+ const path=join(pd,'policy.sqlite'),witnessPath=join(wd,'witness.sqlite'),backupPath=join(pd,'backup.sqlite'),candidatePath=join(pd,'candidate.sqlite');
+ initializeAnchoredPolicy({path,witnessPath,now:clock()});
+ guarded=openAnchoredPolicy({path,witnessPath,db:restartedDb,clock});
+ custody=createSyntheticCustodyExercise();const recovered=custody.recover(custody.encryptedBackup(),custody.fingerprint);
+ guarded.enroll(recovered.prepareEnrollment(guarded.beginEnrollment(custody.fingerprint)).confirm('ENROLL SYNTHETIC'));
+ guarded.resume();
+ const release=(h,project)=>recovered.prepareEditorial({project,epoch:h.status().epoch,now:clock()}).confirm('APPROVE SYNTHETIC '+project);
+ const first=release(guarded,'trg-pilot');
+ await assert.rejects(approveEditorial({...first,project:'cld-pilot'},{project:'cld-pilot',host:guarded,trustedPublicKey:recovered.publicKey}),/Release proof denied/);
+ assert.equal((await approveEditorial(first,{project:'trg-pilot',host:guarded,trustedPublicKey:recovered.publicKey})).deploy,false);
+ guarded.stop();createGuardedBackup({path,witnessPath,backupPath});
+ candidate=restoreAnchoredPolicy({backupPath,witnessPath,candidatePath,db:restartedDb,clock});
+ assert.equal(candidate.status().mode,'recovering');assert.throws(()=>guarded.status(),/commitment mismatch/);
+ candidate.completeRecovery(restartedDb);candidate.resume();
+ const second=release(candidate,'cld-pilot');
+ assert.equal((await approveEditorial(second,{project:'cld-pilot',host:candidate,trustedPublicKey:recovered.publicKey})).deploy,false);
+ candidate.revoke();assert.deepEqual(candidate.counts(),{intents:2,accepted:2});
+ }finally{if(candidate)candidate.close();if(guarded)guarded.close();if(custody)custody.close();if(durable)durable.close();if(mf)await mf.dispose();rmSync(dir,{recursive:true,force:true});rmSync(policyDir,{recursive:true,force:true})}
 });

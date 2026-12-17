@@ -7,6 +7,7 @@ import {verifyApproval} from '../src/approval.mjs';
 import {reserve} from '../src/d1-reservation.mjs';
 import {epochProof,fingerprint} from '../src/pilot-lifecycle.mjs';
 import {enrollmentProof,ENROLLMENT_AUDIENCE,ENROLLMENT_TARGET} from '../src/enrollment-proof.mjs';
+import {independentPaths,initializeWitness,openWitness,policyCommitment,guardedTransaction,copyGuardedCandidate} from './policy-witness.mjs';
 
 const fresh=()=>randomBytes(16).toString('hex');
 const validClock=n=>Number.isSafeInteger(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER-120;
@@ -29,7 +30,7 @@ function event(sql,action,epoch,now,signer=null,nonce=null){
   sql.prepare('INSERT INTO policy_events(action,epoch,at,signer,nonce) VALUES(?,?,?,?,?)').run(action,epoch,now,signer,nonce);
 }
 // Separate creation operation; opening a missing/corrupt store must never initialize it.
-export function initializePolicy(path,now){
+function initializeFile(path,now,guardId){
   assert.ok(typeof path==='string' && isAbsolute(path) && validClock(now));
   closeSync(openSync(path,'wx',0o600));
   const sql=connect(path);
@@ -37,11 +38,19 @@ export function initializePolicy(path,now){
     transaction(sql,()=>{
       sql.exec(schema());
       const epoch=fresh();
-      sql.prepare("INSERT INTO policy_state(id,mode,epoch,last_clock) VALUES(1,'unbound',?,?)").run(epoch,now);
+      sql.prepare("INSERT INTO policy_state(id,guard_id,mode,epoch,last_clock) VALUES(1,?,'unbound',?,?)").run(guardId,epoch,now);
       event(sql,'initialize',epoch,now);
-      sql.exec('PRAGMA user_version=1');
+      sql.exec('PRAGMA user_version=2');
     });
   }finally{sql.close()}
+}
+
+export function initializePolicy(path,now){initializeFile(path,now,null)}
+export function initializeAnchoredPolicy({path,witnessPath,now}){
+  independentPaths(path,witnessPath);
+  initializeFile(path,now,fresh());
+  const sql=connect(path);
+  try{initializeWitness(witnessPath,policyCommitment(sql))}finally{sql.close()}
 }
 
 const challengeFor=s=>Object.freeze({audience:ENROLLMENT_AUDIENCE,target:ENROLLMENT_TARGET,epoch:s.epoch,
@@ -55,20 +64,24 @@ const readKey=s=>{
 
 // The administrative methods are trusted-host-only, never exposed as request endpoints.
 // The policy file and clock are a separate trust boundary from the replay binding.
-export function openPersistentPolicy({path,db,clock}){
+export function openPersistentPolicy({path,db,clock,witnessPath}){
   assert.ok(db&&typeof db.prepare==='function'&&typeof clock==='function');
   const sql=connect(path);
   const state=()=>{const s=sql.prepare('SELECT * FROM policy_state WHERE id=1').get();assert.ok(s,'Missing policy');return s};
+  let witness,armedEpoch=null;
+  const run=fn=>{try{return witness?guardedTransaction(sql,witness,fn):transaction(sql,fn)}
+    catch(e){if(e.code==='WITNESS_FAILURE')armedEpoch=null;throw e}};
   try{
-    assert.equal(sql.prepare('PRAGMA user_version').get().user_version,1,'Unsupported policy schema');
+    assert.equal(sql.prepare('PRAGMA user_version').get().user_version,2,'Unsupported policy schema');
     assert.equal(sql.prepare('PRAGMA quick_check').get().quick_check,'ok','Corrupt policy');
     const s=state();if(s.signer!==null)readKey(s);
-  }catch(e){sql.close();throw e}
-  let armedEpoch=null;
+    if(s.guard_id!==null){independentPaths(path,witnessPath);witness=openWitness(witnessPath);run(()=>{});}
+    else assert.equal(witnessPath,undefined,'Unexpected witness for unguarded policy');
+  }catch(e){if(witness)witness.close();sql.close();throw e}
   const nowFor=s=>{const n=clock();assert.ok(validClock(n)&&n>=s.last_clock,'Clock rollback or invalid');return n};
   const tick=n=>sql.prepare('UPDATE policy_state SET last_clock=? WHERE id=1').run(n);
   const transition=(allowed,mode,rotate=true)=>{
-    const next=transaction(sql,()=>{
+    const next=run(()=>{
       const s=state();assert.ok(allowed.includes(s.mode),'Transition denied');
       // Emergency closure remains available even if the clock fails.
       const closing=mode==='revoked'||(mode==='paused'&&s.mode!=='recovering');
@@ -84,12 +97,12 @@ export function openPersistentPolicy({path,db,clock}){
   };
   return Object.freeze({
     status(){
-      const s=state();
-      return Object.freeze({mode:s.mode,epoch:s.epoch,signer:s.signer,armed:s.mode==='active'&&armedEpoch===s.epoch,deploy:false});
+      return run(()=>{const s=state();
+      return Object.freeze({mode:s.mode,epoch:s.epoch,signer:s.signer,armed:s.mode==='active'&&armedEpoch===s.epoch,deploy:false})});
     },
     beginEnrollment(expectedFingerprint){
       assert.match(expectedFingerprint,/^[0-9a-f]{64}$/);
-      return transaction(sql,()=>{
+      return run(()=>{
         const s=state();assert.ok(['unbound','pending'].includes(s.mode),'Enrollment not allowed');
         const now=nowFor(s),epoch=fresh(),nonce=fresh();
         sql.prepare("UPDATE policy_state SET mode='pending',epoch=?,last_clock=?,expected_fingerprint=?,challenge=?,challenge_issued=?,challenge_expires=? WHERE id=1")
@@ -102,7 +115,7 @@ export function openPersistentPolicy({path,db,clock}){
       assert.deepEqual(Object.keys(proof).sort(),['publicKey','signature']);
       assert.equal(proof.publicKey?.type,'public');assert.equal(proof.publicKey.asymmetricKeyType,'ed25519');
       assert.ok(Buffer.isBuffer(proof.signature)&&proof.signature.length===64);
-      transaction(sql,()=>{
+      run(()=>{
         const s=state();assert.equal(s.mode,'pending','No pending enrollment');
         const now=nowFor(s);assert.ok(now>=s.challenge_issued&&now<s.challenge_expires,'Enrollment expired');
         const challenge=challengeFor(s),fp=fingerprint(proof.publicKey);
@@ -124,14 +137,14 @@ export function openPersistentPolicy({path,db,clock}){
     },
     revoke(){transition(['paused','active','recovering'],'revoked')},
     counts(){
-      return Object.freeze({intents:sql.prepare('SELECT count(*) AS n FROM policy_intents').get().n,
-        accepted:sql.prepare("SELECT count(*) AS n FROM policy_events WHERE action='accepted'").get().n});
+      return run(()=>Object.freeze({intents:sql.prepare('SELECT count(*) AS n FROM policy_intents').get().n,
+        accepted:sql.prepare("SELECT count(*) AS n FROM policy_events WHERE action='accepted'").get().n}));
     },
-    close(){armedEpoch=null;sql.close()},
+    close(){armedEpoch=null;try{sql.close()}finally{if(witness)witness.close()}},
     async approve(input){
       assert.deepEqual(Object.keys(input).sort(),['bytes','epochSignature','manifest','signature']);
       const database=db;
-      const attempt=transaction(sql,()=>{
+      const attempt=run(()=>{
         const s=state();
         assert.ok(s.mode==='active'&&armedEpoch===s.epoch,'Pilot closed; explicit local resume required');
         const now=nowFor(s),key=readKey(s);
@@ -146,7 +159,7 @@ export function openPersistentPolicy({path,db,clock}){
       });
       // Intent is durable before the asynchronous replay call; all failures consume it.
       if(!await reserve(database,attempt.v,attempt.now))throw Error('Replay binding denied');
-      return transaction(sql,()=>{
+      return run(()=>{
         const s=state(),now=nowFor(s);
         assert.ok(s.mode==='active'&&s.epoch===attempt.epoch&&armedEpoch===attempt.epoch&&db===database&&s.signer===attempt.v.signer,'Policy changed during reservation');
         assert.ok(now<attempt.v.expires,'Expired during reservation');
@@ -155,4 +168,18 @@ export function openPersistentPolicy({path,db,clock}){
       });
     }
   });
+}
+
+export function openAnchoredPolicy(options){
+  independentPaths(options.path,options.witnessPath);
+  return openPersistentPolicy(options);
+}
+
+// Restoring the latest paused policy produces a NEW candidate and rotates its
+// epoch into recovering, invalidating the old copy against the witness.
+export function restoreAnchoredPolicy({backupPath,witnessPath,candidatePath,db,clock}){
+  const candidate=copyGuardedCandidate({backupPath,witnessPath,candidatePath});
+  const host=openAnchoredPolicy({path:candidatePath,witnessPath,db,clock});
+  try{if(candidate.mode==='paused')host.beginRecovery();return host}
+  catch(e){host.close();throw e}
 }
