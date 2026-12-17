@@ -1,6 +1,7 @@
 -- Local trusted host only, independent of the replaceable replay store.
 CREATE TABLE policy_state (
  id INTEGER PRIMARY KEY CHECK(id=1),
+ guard_id TEXT CHECK(guard_id IS NULL OR (length(guard_id)=32 AND guard_id NOT GLOB '*[^0-9a-f]*')),
  mode TEXT NOT NULL CHECK(mode IN ('unbound','pending','paused','active','recovering','revoked')),
  epoch TEXT NOT NULL CHECK(length(epoch)=32 AND epoch NOT GLOB '*[^0-9a-f]*'),
  last_clock INTEGER NOT NULL CHECK(last_clock>=0),
@@ -41,3 +42,4 @@ CREATE TRIGGER intents_no_delete BEFORE DELETE ON policy_intents BEGIN SELECT RA
 CREATE TRIGGER intents_no_update BEFORE UPDATE ON policy_intents BEGIN SELECT RAISE(ABORT,'intent update denied'); END;
 CREATE TRIGGER events_no_delete BEFORE DELETE ON policy_events BEGIN SELECT RAISE(ABORT,'event deletion denied'); END;
 CREATE TRIGGER events_no_update BEFORE UPDATE ON policy_events BEGIN SELECT RAISE(ABORT,'event update denied'); END;
+CREATE TRIGGER policy_guard_immutable BEFORE UPDATE ON policy_state WHEN NEW.guard_id IS NOT OLD.guard_id BEGIN SELECT RAISE(ABORT,'guard identity immutable'); END;
