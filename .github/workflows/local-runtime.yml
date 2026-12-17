@@ -1,0 +1,26 @@
+name: Local runtime synthetic validation
+on:
+  push:
+    branches: [pilot/phase-115-18]
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - run: |
+          npm init -y
+          npm install --package-lock-only --ignore-scripts --save-exact miniflare
+          npm audit --audit-level=low
+          npm ci --ignore-scripts
+          npm ls miniflare workerd
+          node --test tests/*.test.mjs
+          node --test local-runtime/workerd-check.mjs
