@@ -1,0 +1,2 @@
+# Local runtime pilot
+Test fixture only; fixed clock and ephemeral synthetic key, no production entrypoint. Miniflare must run locally with temporary D1 storage, no remote bindings or credentials. Dependency resolution and audit must precede runtime execution. Do not deploy this fixture. Actual owner enrollment and signing UI remain separate. The local assistant environment cannot resolve npm registry; use isolated GitHub runner for local emulation if approved dependency audit succeeds.
