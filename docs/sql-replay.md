@@ -1,0 +1,2 @@
+# Synthetic SQL replay model
+SQLite only; no D1 resources or connection. Atomic INSERT with unique signer and nonce; changes=1 is required before any side effect. Signer must be derived from independently trusted public key, not caller input. Verify signature and expiry before reservation. Timeout or unknown result must deny release. No automatic retry of deployment. No production adapter, cleanup or distributed durability claim. Tests use synthetic values and temporary databases only.
