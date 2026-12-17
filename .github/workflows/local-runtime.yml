@@ -18,8 +18,9 @@ jobs:
           package-manager-cache: false
       - run: |
           npm init -y
-          npm install --package-lock-only --ignore-scripts --save-exact miniflare
+          npm install --package-lock-only --ignore-scripts --save-exact miniflare@5.20261210.1 workerd@1.20261210.1
           npm audit --audit-level=low
+          node -e "console.log('LOCKFILE_BASE64='+require('node:fs').readFileSync('package-lock.json').toString('base64'))"
           npm ci --ignore-scripts
           npm ls miniflare workerd
           node --test tests/*.test.mjs
