@@ -1,0 +1,9 @@
+{
+  "name": "trg-deploy-controller-pilot",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "miniflare": "5.20261210.1",
+    "workerd": "1.20261210.1"
+  }
+}
