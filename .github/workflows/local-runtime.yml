@@ -22,4 +22,12 @@ jobs:
           npm ls miniflare workerd
           node --test tests/*.test.mjs
           node --test local-runtime/signing.test.mjs
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('node_modules/miniflare/dist/src/index.d.ts')
+          s=p.read_text()
+          for term in ['MiniflareOptions','WorkerOptions','persistRoot','WorkerConfig','entrypoint']:
+              i=s.find(term)
+              if i>=0: print(term, s[max(0,i-150):i+2200])
+          PY
           node --test local-runtime/workerd-check.mjs
