@@ -1,7 +1,7 @@
 name: Synthetic controller validation
 on:
   push:
-    branches: [main, pilot/synthetic-controller, pilot/phase-115-16, pilot/phase-115-16-sql]
+    branches: [main, pilot/synthetic-controller, pilot/phase-115-16, pilot/phase-115-16-sql, pilot/phase-115-17]
   pull_request:
     branches: [main]
 permissions:
