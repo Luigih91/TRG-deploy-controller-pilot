@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {simulate} from '../src/controller.mjs';
+const valid={mode:'synthetic',articles:[{slug:'synthetic-example',title:'Synthetic example',status:'published'}]};
+const bytes=x=>Buffer.from(JSON.stringify(x));
+const hash=x=>createHash('sha256').update(x).digest('hex');
+const run=x=>simulate(bytes(x),hash(bytes(x)));
+test('valid synthetic input never deploys',()=>assert.deepEqual(run(valid),{decision:'simulation-only',deploy:false}));
+test('digest mismatch',()=>assert.throws(()=>simulate(bytes(valid),'0'.repeat(64))));
+test('invalid digest',()=>assert.throws(()=>simulate(bytes(valid),'bad')));
+test('oversize',()=>assert.throws(()=>simulate(Buffer.alloc(4097),'0'.repeat(64))));
+test('malformed JSON',()=>{const b=Buffer.from('{');assert.throws(()=>simulate(b,hash(b)))});
+for(const [name,value] of Object.entries({draft:{...valid,articles:[{...valid.articles[0],status:'draft'}]},extra:{...valid,secret:'synthetic'},real:{...valid,mode:'real'},path:{...valid,articles:[{...valid.articles[0],slug:'../example'}]},html:{...valid,articles:[{...valid.articles[0],title:'<script>'}]},empty:{...valid,articles:[]},multiple:{...valid,articles:[...valid.articles,...valid.articles]}})) test(name,()=>assert.throws(()=>run(value)));
