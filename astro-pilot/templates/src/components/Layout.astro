@@ -1,0 +1,39 @@
+---
+import {project, pages, articleTitle} from '../project.mjs';
+const {page}=Astro.props;
+const en=page.lang==='en';
+const name=project==='trg-pilot'?'The Room Garage — pilot':'CLDivulgo — pilot';
+const nav=pages.filter(p=>p.lang===page.lang&&['home','section','index','podcast'].includes(p.kind));
+const article=pages.find(p=>p.lang===page.lang&&p.kind==='article');
+const home=nav.find(p=>p.kind==='home');
+const notice=en?'Local synthetic preview. No editorial content or publication.':'Anteprima sintetica locale. Nessun contenuto editoriale reale o pubblicazione.';
+const title=page.kind==='article'?articleTitle:page.label;
+---
+<!doctype html>
+<html lang={page.lang}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <meta name="description" content={notice} />
+  <title>{title} | {name}</title>
+  <link rel="stylesheet" href="/assets/site.css" />
+</head>
+<body class={project}>
+  <a class="skip" href="#main">{en?'Skip to content':'Vai al contenuto'}</a>
+  <header>
+    <strong>{name}</strong>
+    <nav aria-label={en?'Main navigation':'Navigazione principale'}><ul>{nav.map(p=><li><a href={p.route} aria-current={p.route===page.route?'page':undefined}>{p.label}</a></li>)}</ul></nav>
+    {page.counterpart && <a href={page.counterpart} lang={en?'it':'en'} hreflang={en?'it':'en'}>{en?'Italiano':'English'}</a>}
+  </header>
+  <main id="main">
+    <h1>{title}</h1>
+    {page.kind==='not-found' ? <p><a href={home.route}>{en?'Return to home':'Torna alla pagina iniziale'}</a></p> :
+      page.kind==='article' ? <article><p>{en?'Fixed synthetic fixture for build and approval testing.':'Elemento sintetico fisso per verificare compilazione e approvazione.'}</p>{project==='cld-pilot'&&<p><a href="/ricerca/">Indice dei contenuti</a></p>}</article> :
+      page.kind==='podcast' ? <section><h2>Archivio podcast</h2><p>Nessun episodio reale. Nessun player remoto.</p></section> :
+      page.kind==='index' ? <section><h2>Indice dei contenuti sintetici</h2><ul><li><a href={article.route}>{articleTitle}</a></li></ul></section> :
+      <><p>{notice}</p><p><a href={article.route}>{en?'Open the synthetic article':'Apri l’articolo sintetico'}</a></p></>}
+  </main>
+  <footer>{notice}</footer>
+</body>
+</html>

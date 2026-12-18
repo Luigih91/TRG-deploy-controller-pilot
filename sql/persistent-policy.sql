@@ -43,3 +43,17 @@ CREATE TRIGGER intents_no_update BEFORE UPDATE ON policy_intents BEGIN SELECT RA
 CREATE TRIGGER events_no_delete BEFORE DELETE ON policy_events BEGIN SELECT RAISE(ABORT,'event deletion denied'); END;
 CREATE TRIGGER events_no_update BEFORE UPDATE ON policy_events BEGIN SELECT RAISE(ABORT,'event update denied'); END;
 CREATE TRIGGER policy_guard_immutable BEFORE UPDATE ON policy_state WHEN NEW.guard_id IS NOT OLD.guard_id BEGIN SELECT RAISE(ABORT,'guard identity immutable'); END;
+-- V3 Astro artifact evidence: tied to the same durable intent and witness.
+CREATE TABLE policy_artifact_intents (
+ signer TEXT NOT NULL,
+ nonce TEXT NOT NULL,
+ project TEXT NOT NULL CHECK(project IN ('trg-pilot','cld-pilot')),
+ artifact_digest TEXT NOT NULL CHECK(length(artifact_digest)=64 AND artifact_digest NOT GLOB '*[^0-9a-f]*'),
+ compiler_digest TEXT NOT NULL CHECK(length(compiler_digest)=64 AND compiler_digest NOT GLOB '*[^0-9a-f]*'),
+ approval_manifest_digest TEXT NOT NULL CHECK(length(approval_manifest_digest)=64 AND approval_manifest_digest NOT GLOB '*[^0-9a-f]*'),
+ release_signature BLOB NOT NULL CHECK(length(release_signature)=64),
+ PRIMARY KEY(signer,nonce),
+ FOREIGN KEY(signer,nonce) REFERENCES policy_intents(signer,nonce)
+) STRICT;
+CREATE TRIGGER artifacts_no_delete BEFORE DELETE ON policy_artifact_intents BEGIN SELECT RAISE(ABORT,'artifact deletion denied'); END;
+CREATE TRIGGER artifacts_no_update BEFORE UPDATE ON policy_artifact_intents BEGIN SELECT RAISE(ABORT,'artifact update denied'); END;

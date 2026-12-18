@@ -1,7 +1,7 @@
 # Phase 115.21 — guarded recovery and synthetic key custody
 
 ## Local protection model
-The new guarded policy format (SQLite user_version 2) includes an immutable random guard identifier. The guarded factory requires an existing witness file in a distinct local directory; opening a missing, unrelated or inconsistent witness fails closed. Older V1 local pilot policy files are not automatically migrated or opened. The compatibility factory for earlier synthetic tests creates unguarded V2 policies; the guarded recovery path always requires its witness and must be the only path considered for future integration.
+The V2 guarded policy format (SQLite user_version 2) includes an immutable random guard identifier. The guarded factory requires an existing witness file in a distinct local directory; opening a missing, unrelated or inconsistent witness fails closed. Older V1 local pilot policy files are not automatically migrated or opened. The compatibility factory for earlier synthetic tests now creates unguarded V3 policies with V2-compatible non-Astro behavior; the guarded recovery path always requires its witness and must be the only path considered for future integration.
 
 The witness is a separate, trusted append-only SQLite checkpoint journal. Every guarded synchronous transaction checks the latest logical digest of policy schema, state, intents and events, then commits the policy and advances the witness. Non-mutating reads do not append checkpoints. An error after the policy commit but before the witness commit leaves a mismatch; acceptance and future opens are denied and the live instance disarms. No automatic repair. Witness transactions are short and never held while awaiting the D1-shaped replay reservation. Thus the stop/revoke path can run before approval completion; the acceptance gate still checks current policy and epoch.
 
@@ -24,3 +24,5 @@ Official references checked 2026-12-17:
 - https://developers.cloudflare.com/api/d1/time-travel/methods/restore/
 
 Local demonstration: node local-runtime/guarded-demo.mjs trg-pilot (or cld-pilot). It creates only temporary local test files, requires explicit synthetic enrollment and project-specific approval, and always returns deploy:false. No credentials, real data or deployment.
+
+Phase 115.23: newly initialized policies use schema V3 and witnessed commitments include the V3 artifact-intent table. V2 stores retain their original format and prior synthetic operations, but cannot approve native Astro snapshots until a separately reviewed migration. See [Astro pre-production pilot](astro-preproduction.md). No policy migration or remote D1 change is performed.

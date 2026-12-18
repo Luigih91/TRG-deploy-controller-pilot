@@ -22,12 +22,14 @@ const rows=(db,sql)=>db.prepare(sql).all().map(row=>Object.values(row).map(v=>v 
 export function policyCommitment(db){
   const guard=db.prepare('SELECT guard_id FROM policy_state WHERE id=1').get()?.guard_id;
   assert.ok(hex(32,guard),'Guarded policy required');
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version,2,'Unsupported policy schema');
+  const version=db.prepare('PRAGMA user_version').get().user_version;
+  assert.ok([2,3].includes(version),'Unsupported policy schema');
   const data={domain:'synthetic-policy-commitment-v1',guard,
     schema:rows(db,"SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name"),
     state:rows(db,'SELECT * FROM policy_state ORDER BY id'),
     intents:rows(db,'SELECT * FROM policy_intents ORDER BY signer,nonce'),
     events:rows(db,'SELECT * FROM policy_events ORDER BY seq')};
+  if(version===3)data.artifacts=rows(db,'SELECT * FROM policy_artifact_intents ORDER BY signer,nonce');
   assert.equal(data.state.length,1);
   return Object.freeze({guard,digest:sha(JSON.stringify(data))});
 }

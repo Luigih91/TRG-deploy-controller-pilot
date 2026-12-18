@@ -10,3 +10,5 @@ dist/
 *.db
 *.db-*
 *.enc
+
+astro-pilot/.build-*/

@@ -1,0 +1,6 @@
+---
+import Layout from '../components/Layout.astro';
+import {pages} from '../project.mjs';
+const page=pages.find(p=>p.kind==='not-found');
+---
+<Layout page={page} />

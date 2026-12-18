@@ -1,0 +1,9 @@
+---
+import Layout from '../components/Layout.astro';
+import {pages} from '../project.mjs';
+export function getStaticPaths(){
+  return pages.filter(p=>p.kind!=='not-found').map(page=>({params:{slug:page.route==='/'?undefined:page.route.slice(1,-1)},props:{page}}));
+}
+const {page}=Astro.props;
+---
+<Layout page={page} />

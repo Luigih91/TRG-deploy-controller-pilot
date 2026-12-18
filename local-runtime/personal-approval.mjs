@@ -3,6 +3,7 @@ import {generateKeyPairSync,randomBytes,sign,createPrivateKey,createPublicKey,cr
 import {enrollmentProof} from '../src/enrollment-proof.mjs';
 import {editorialProof,syntheticBuildReceipt} from '../src/editorial-release.mjs';
 import {syntheticBytes} from '../src/controller.mjs';
+import {astroReleaseProof,trustedAstroReceipt} from '../astro-pilot/build-snapshot.mjs';
 import {epochProof,fingerprint,hash} from '../src/pilot-lifecycle.mjs';
 
 // Private helper accepts only keys generated/recovered internally by this module.
@@ -29,6 +30,16 @@ function makeSession(publicKey,privateKey){
         const approval=pending.confirm(decision===`APPROVE SYNTHETIC ${project}`?'APPROVE SYNTHETIC':'NO');
         if(!approval)return null;
         return {project,approval,releaseSignature:sign(null,editorialProof(project,approval.bytes,approval.manifest),privateKey)};
+      }});
+    },
+    prepareAstroEditorial({project,epoch,now,snapshot}){
+      const receipt=trustedAstroReceipt(snapshot,project);
+      const pending=session.prepare({epoch,now});
+      const review=Object.freeze({...pending.review,...receipt});
+      return Object.freeze({review,confirm(decision){
+        const approval=pending.confirm(decision===`APPROVE ASTRO SYNTHETIC ${project}`?'APPROVE SYNTHETIC':'NO');
+        if(!approval)return null;
+        return {project,approval,releaseSignature:sign(null,astroReleaseProof(snapshot,project,approval.manifest),privateKey)};
       }});
     },
     prepare({epoch,now}){
