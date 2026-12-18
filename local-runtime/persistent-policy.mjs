@@ -5,7 +5,8 @@ import {isAbsolute} from 'node:path';
 import {createPublicKey,randomBytes,verify} from 'node:crypto';
 import {verifyApproval} from '../src/approval.mjs';
 import {reserve} from '../src/d1-reservation.mjs';
-import {epochProof,fingerprint} from '../src/pilot-lifecycle.mjs';
+import {epochProof,fingerprint,hash} from '../src/pilot-lifecycle.mjs';
+import {astroReleaseProof,trustedAstroReceipt} from '../astro-pilot/build-snapshot.mjs';
 import {enrollmentProof,ENROLLMENT_AUDIENCE,ENROLLMENT_TARGET} from '../src/enrollment-proof.mjs';
 import {independentPaths,initializeWitness,openWitness,policyCommitment,guardedTransaction,copyGuardedCandidate} from './policy-witness.mjs';
 
@@ -40,7 +41,7 @@ function initializeFile(path,now,guardId){
       const epoch=fresh();
       sql.prepare("INSERT INTO policy_state(id,guard_id,mode,epoch,last_clock) VALUES(1,?,'unbound',?,?)").run(guardId,epoch,now);
       event(sql,'initialize',epoch,now);
-      sql.exec('PRAGMA user_version=2');
+      sql.exec('PRAGMA user_version=3');
     });
   }finally{sql.close()}
 }
@@ -71,8 +72,9 @@ export function openPersistentPolicy({path,db,clock,witnessPath}){
   let witness,armedEpoch=null;
   const run=fn=>{try{return witness?guardedTransaction(sql,witness,fn):transaction(sql,fn)}
     catch(e){if(e.code==='WITNESS_FAILURE')armedEpoch=null;throw e}};
+  const version=sql.prepare('PRAGMA user_version').get().user_version;
   try{
-    assert.equal(sql.prepare('PRAGMA user_version').get().user_version,2,'Unsupported policy schema');
+    assert.ok([2,3].includes(version),'Unsupported policy schema');
     assert.equal(sql.prepare('PRAGMA quick_check').get().quick_check,'ok','Corrupt policy');
     const s=state();if(s.signer!==null)readKey(s);
     if(s.guard_id!==null){independentPaths(path,witnessPath);witness=openWitness(witnessPath);run(()=>{});}
@@ -140,11 +142,23 @@ export function openPersistentPolicy({path,db,clock,witnessPath}){
       return run(()=>Object.freeze({intents:sql.prepare('SELECT count(*) AS n FROM policy_intents').get().n,
         accepted:sql.prepare("SELECT count(*) AS n FROM policy_events WHERE action='accepted'").get().n}));
     },
+    artifactEvidence(signer,nonce){
+      assert.equal(version,3,'Astro evidence requires V3 policy');
+      assert.match(signer,/^[0-9a-f]{64}$/);assert.match(nonce,/^[0-9a-f]{32}$/);
+      return run(()=>{const row=sql.prepare(`SELECT a.project,a.artifact_digest,a.compiler_digest,a.approval_manifest_digest,
+        EXISTS(SELECT 1 FROM policy_events e WHERE e.action='accepted' AND e.signer=a.signer AND e.nonce=a.nonce) AS accepted
+        FROM policy_artifact_intents a WHERE signer=? AND nonce=?`).get(signer,nonce);
+        return row?Object.freeze({...row,accepted:row.accepted===1}):null});
+    },
     close(){armedEpoch=null;try{sql.close()}finally{if(witness)witness.close()}},
-    async approve(input,{completionGuard}={}){
+    async approve(input,{completionGuard,astroEvidence}={}){
       // Optional synchronous, trusted-host artifact verification; never part of request data.
       assert.ok(completionGuard===undefined||typeof completionGuard==='function');
       assert.deepEqual(Object.keys(input).sort(),['bytes','epochSignature','manifest','signature']);
+      if(astroEvidence!==undefined){
+        assert.equal(version,3,'Astro evidence requires V3 policy');
+        assert.ok(witness&&typeof completionGuard==='function','Astro requires independent witness and completion guard');
+      }
       const database=db;
       const attempt=run(()=>{
         const s=state();
@@ -153,9 +167,21 @@ export function openPersistentPolicy({path,db,clock,witnessPath}){
         const v=verifyApproval({bytes:input.bytes,manifest:input.manifest,signature:input.signature,publicKey:key,now});
         assert.ok(Buffer.isBuffer(input.epochSignature)&&input.epochSignature.length===64);
         assert.ok(verify(null,epochProof(s.epoch,input.manifest),key,input.epochSignature),'Wrong epoch or target');
+        let artifact;
+        if(astroEvidence!==undefined){
+          assert.deepEqual(Object.keys(astroEvidence).sort(),['project','releaseSignature','snapshot']);
+          const {project,snapshot,releaseSignature}=astroEvidence;
+          const receipt=trustedAstroReceipt(snapshot,project);
+          assert.equal(receipt.sourceDigest,v.digest);
+          assert.ok(Buffer.isBuffer(releaseSignature)&&releaseSignature.length===64);
+          assert.ok(verify(null,astroReleaseProof(snapshot,project,input.manifest),key,releaseSignature),'Persistent Astro proof denied');
+          artifact={receipt,manifestDigest:hash(input.manifest),signature:Buffer.from(releaseSignature)};
+        }
         const insert=sql.prepare('INSERT INTO policy_intents(signer,nonce,digest,epoch,expires) VALUES(?,?,?,?,?) ON CONFLICT(signer,nonce) DO NOTHING')
           .run(v.signer,v.nonce,v.digest,s.epoch,v.expires);
         assert.equal(insert.changes,1,'Persistent replay denied');
+        if(artifact)sql.prepare('INSERT INTO policy_artifact_intents(signer,nonce,project,artifact_digest,compiler_digest,approval_manifest_digest,release_signature) VALUES(?,?,?,?,?,?,?)')
+          .run(v.signer,v.nonce,artifact.receipt.project,artifact.receipt.artifactDigest,artifact.receipt.compilerDigest,artifact.manifestDigest,artifact.signature);
         tick(now);event(sql,'intent',s.epoch,now,v.signer,v.nonce);
         return {v,epoch:s.epoch,now};
       });

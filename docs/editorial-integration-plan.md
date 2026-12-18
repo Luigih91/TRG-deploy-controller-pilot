@@ -1,7 +1,7 @@
-# Phases 115.21–115.22 — two-project integration and launch gates
+# Phases 115.21–115.23 — two-project integration and launch gates
 
 ## Synthetic release contract
-Project IDs trg-pilot and cld-pilot, fixed target synthetic-preview-only. The pilot accepts only the existing 111-byte synthetic fixture. The V2 receipt now binds the destination ID, source digest and exact manifest of actual deterministic synthetic HTML/CSS output. See [the executable adapters and migration blueprint](static-build-adapters.md). The signing tool displays the project and receipt digest, and requires literal project-specific confirmation. The domain-separated release signature binds the receipt and exact approval manifest. The trusted executor chooses the expected project and enrolled public key, rejects a different project even if the request label is altered, and delegates to the guarded persistent policy for signature, epoch and one-use reservation checks. The compiled gate verifies exact directory contents before reservation, at durable completion, and afterwards. Results always have deploy:false. The two project IDs and generated artifacts are synthetic; no editorial draft, private repository metadata, original source or credentials are copied into the public pilot.
+Project IDs trg-pilot and cld-pilot, fixed target synthetic-preview-only. The pilot accepts only the existing 111-byte synthetic fixture. The V2 receipt now binds the destination ID, source digest and exact manifest of actual deterministic synthetic HTML/CSS output. See [the executable adapters and migration blueprint](static-build-adapters.md). The signing tool displays the project and receipt digest, and requires literal project-specific confirmation. The domain-separated release signature binds the receipt and exact approval manifest. The trusted executor chooses the expected project and enrolled public key, rejects a different project even if the request label is altered, and delegates to the guarded persistent policy for signature, epoch and one-use reservation checks. The compiled gate verifies exact directory contents before reservation, at durable completion, and afterwards. The V3 native Astro path now seals exact bytes in a trusted process and persists artifact evidence in the witnessed V3 policy. See [native Astro and readiness gates](astro-preproduction.md). Results always have deploy:false. The two project IDs and generated artifacts are synthetic; no editorial draft, private repository metadata, original source or credentials are copied into the public pilot.
 
 ## Intended definitive separation (design, not active infrastructure)
 1. Private editorial source and draft management remain private; each project has a distinct editorial context and build adapter. Any private repository workflow must operate with minimum permissions and must never expose drafts to a public repository or untrusted PR.
@@ -16,7 +16,7 @@ GitHub built-in workflow tokens are repository scoped; a future cross-repository
 | Gate | Required evidence before proceeding |
 |---|---|
 | A — Technical inventory | Read-only branch/config/manifest/lockfile audit for each project; identify static build readiness versus migration work. |
-| B — Build adapters | In the existing experimental boundary, reference adapters generate and validate two actual synthetic static outputs; framework-native compilation and actual project parity remain pending; never clone or transfer real drafts. |
+| B — Build adapters | In the existing experimental boundary, reference adapters generate and validate two actual synthetic static outputs; framework-native Astro compilation is now proven on the synthetic routes, while actual project parity remains pending; never clone or transfer real drafts. |
 | C — Private editorial workflow | Owner approves integration scope and repository boundaries; verify private draft isolation, bilingual/content validation, restoration, and workflow permissions. |
 | D — Production control design | Review independent witness durability and recovery, secure owner custody/identity enrollment, target-bound release digest, separation of projects, audit retention, rate limits, failure handling and rollback. Requires separate authorization for any real key/identity or resources. |
 | E — Protected staging | Only after specific authorization, bind isolated staging and confirm authentication, no public draft leakage, actual build/artifact match, stop and rollback. No such deployment is performed now. |
@@ -28,6 +28,7 @@ A launch date or percentage is not certified by synthetic tests. A site with an 
 ## Test commands
 - node --test tests/*.test.mjs
 - node --test local-runtime/signing.test.mjs
+- node --test local-runtime/astro-build.test.mjs (locked isolated Astro package)
 - node --test local-runtime/workerd-check.mjs (locked dependencies; local D1 replay binding plus guarded recovery and project-specific authorization)
 - node local-runtime/guarded-demo.mjs trg-pilot
 - node local-runtime/guarded-demo.mjs cld-pilot

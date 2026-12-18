@@ -22,6 +22,10 @@ jobs:
           npm audit --audit-level=low
           npm ci --ignore-scripts
           npm ls miniflare workerd
+          npm --prefix astro-pilot audit --audit-level=low
+          npm --prefix astro-pilot ci --ignore-scripts --no-fund
+          npm --prefix astro-pilot ls astro css-what svgo
           node --test tests/*.test.mjs
           node --test local-runtime/signing.test.mjs
+          node --test local-runtime/astro-build.test.mjs
           node --test local-runtime/workerd-check.mjs

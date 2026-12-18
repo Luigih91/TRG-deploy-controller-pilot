@@ -9,6 +9,8 @@ import {createPilotLifecycle,fingerprint} from '../src/pilot-lifecycle.mjs';
 import {initializePolicy,openPersistentPolicy,initializeAnchoredPolicy,openAnchoredPolicy,restoreAnchoredPolicy} from './persistent-policy.mjs';
 import {createSyntheticSigningSession,createSyntheticCustodyExercise} from './personal-approval.mjs';
 import {materializeSyntheticBuild,approveCompiledEditorial} from './compiled-artifact.mjs';
+import {buildAstroSnapshot,verifyAstroArchive} from '../astro-pilot/build-snapshot.mjs';
+import {approveAstroSnapshot} from '../astro-pilot/approve-snapshot.mjs';
 import {createGuardedBackup} from './policy-witness.mjs';
 test('local workerd D1 signature and persistent replay',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'trg-local-'));
@@ -80,6 +82,14 @@ test('local workerd D1 signature and persistent replay',async()=>{
  await assert.rejects(approveCompiledEditorial({...first,project:'cld-pilot'},{project:'cld-pilot',host:guarded,trustedPublicKey:recovered.publicKey,artifactDirectory:cldDir}),/Release proof denied/);
  const firstResult=await approveCompiledEditorial(first,{project:'trg-pilot',host:guarded,trustedPublicKey:recovered.publicKey,artifactDirectory:trgDir});
  assert.equal(firstResult.deploy,false);assert.equal(firstResult.artifactDigest,trgBuild.artifactDigest);
+ const astroFirst=buildAstroSnapshot('trg-pilot',bytes);
+ const astroApproval=(h,p,snapshot)=>recovered.prepareAstroEditorial({project:p,epoch:h.status().epoch,now:clock(),snapshot}).confirm('APPROVE ASTRO SYNTHETIC '+p);
+ const astroA=astroApproval(guarded,'trg-pilot',astroFirst);
+ const astroR=await approveAstroSnapshot(astroA,{project:'trg-pilot',host:guarded,trustedPublicKey:recovered.publicKey,snapshot:astroFirst});
+ assert.equal(astroR.deploy,false);assert.deepEqual(verifyAstroArchive(astroFirst,'trg-pilot',astroR.archive()),astroFirst.receipt);
+ const astroNonce=JSON.parse(astroA.approval.manifest).nonce;
+ const astroEvidence=guarded.artifactEvidence(custody.fingerprint,astroNonce);
+ assert.equal(astroEvidence.artifact_digest,astroFirst.receipt.artifactDigest);assert.equal(astroEvidence.accepted,true);
  guarded.stop();createGuardedBackup({path,witnessPath,backupPath});
  candidate=restoreAnchoredPolicy({backupPath,witnessPath,candidatePath,db:restartedDb,clock});
  assert.equal(candidate.status().mode,'recovering');assert.throws(()=>guarded.status(),/commitment mismatch/);
@@ -87,6 +97,12 @@ test('local workerd D1 signature and persistent replay',async()=>{
  const second=release(candidate,'cld-pilot');
  const secondResult=await approveCompiledEditorial(second,{project:'cld-pilot',host:candidate,trustedPublicKey:recovered.publicKey,artifactDirectory:cldDir});
  assert.equal(secondResult.deploy,false);assert.equal(secondResult.artifactDigest,cldBuild.artifactDigest);
- candidate.revoke();assert.deepEqual(candidate.counts(),{intents:2,accepted:2});
+ assert.deepEqual(candidate.artifactEvidence(custody.fingerprint,astroNonce),astroEvidence);
+ const astroSecond=buildAstroSnapshot('cld-pilot',bytes);
+ const astroB=astroApproval(candidate,'cld-pilot',astroSecond);
+ const astroResult=await approveAstroSnapshot(astroB,{project:'cld-pilot',host:candidate,trustedPublicKey:recovered.publicKey,snapshot:astroSecond});
+ assert.equal(astroResult.artifactDigest,astroSecond.receipt.artifactDigest);assert.equal(astroResult.deploy,false);
+ await assert.rejects(approveAstroSnapshot(astroB,{project:'cld-pilot',host:candidate,trustedPublicKey:recovered.publicKey,snapshot:astroSecond}),/Persistent replay denied/);
+ candidate.revoke();assert.deepEqual(candidate.counts(),{intents:4,accepted:4});
  }finally{if(candidate)candidate.close();if(guarded)guarded.close();if(custody)custody.close();if(durable)durable.close();if(mf)await mf.dispose();rmSync(dir,{recursive:true,force:true});rmSync(policyDir,{recursive:true,force:true})}
 });
